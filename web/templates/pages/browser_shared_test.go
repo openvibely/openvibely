@@ -19,6 +19,7 @@ import (
 func TestMain(m *testing.M) {
 	browser := newFixtureBrowser()
 	sharedFixturePage = browser.withPage
+	checkSharedChrome = checkSharedProcessIsolation
 	// Thread navigation uses Chrome's default viewport and rasterizer settings.
 	threads := newFixtureBrowser()
 	threads.Command = threadChromeCommand
@@ -44,7 +45,7 @@ func (b *fixtureBrowser) withPage(t *testing.T, chrome, url string, run func(*co
 	})
 }
 
-func TestBrowserFunctional_SharedChromeIsolation(t *testing.T) {
+func checkSharedProcessIsolation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "<title>isolation</title>")
@@ -107,7 +108,7 @@ func TestBrowserFunctional_SharedChromeIsolation(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_FixtureBrowserPanicCleanup(t *testing.T) {
+func TestBrowserComponent_FixtureBrowserPanicCleanup(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	browser := newFixtureBrowser()
 	var dir string

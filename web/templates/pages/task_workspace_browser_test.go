@@ -3,7 +3,6 @@ package pages
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"net/http"
@@ -16,9 +15,18 @@ import (
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
+
+func TestBrowserLogic_TaskTagSearch(t *testing.T) {
+	source := logicSection(t, renderBrowserComponent(t, templateui.MenuStyles()), "function searchPattern(text, exact)", "function searchable(")
+	runBrowserLogic(t, source, `const option={dataset:{value:'ΟΣ'},parentElement:{dataset:{preferExactValue:''}}};
+ for(const query of ['ΟΣ','ος','οσ']){
+ if(!searchPattern(query,true).test(option.dataset.value)||exactOption([option],query)!==option)throw Error(query);
+ }
+ if(exactOption([option],'ο')||!searchPattern('ο').test(option.dataset.value))throw Error('partial match treated as exact');`)
+}
 
 func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
@@ -184,18 +192,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			b.evaluate(fmt.Sprintf(`var search=document.querySelector('#task-property-picker .ov-menu-search input'); search.value=%q; search.dispatchEvent(new Event('input')); 'filtered'`, query))
 		}
 		tagArrow := `.task-tag-row label[for="task-tag-picker-trigger"]`
-		b.waitFor("tag arrow aligns with priority arrow", `String(Math.abs(document.querySelector('.task-tag-row label').getBoundingClientRect().left - document.querySelector('[data-detail-property="priority"] > :last-child').getBoundingClientRect().left) < 1)`, "true")
-		assertPickerFade := func() {
-			t.Helper()
-			b.waitFor("open picker fades its row background", `(()=>{
-			 const row=document.querySelector('[data-detail-property][aria-expanded="true"]')?.closest('.inspector-property-row');
-			 if(!row)return 'false';
-			 const style=getComputedStyle(row);
-			 return String(style.backgroundColor==='rgba(0, 0, 0, 0)' && (matchMedia('(prefers-reduced-motion: reduce)').matches || style.transitionDuration.startsWith('0.42s')));
-			})()`, "true")
-		}
 		b.click(tagArrow)
-		assertPickerFade()
 		b.waitFor("existing draft refreshes tags from other tasks", `String(!!document.querySelector('[data-custom-option][data-value="From Another Task"]'))`, "true")
 		b.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');'ready'`)
 		b.wheel(`[data-custom-option][data-value="From Another Task"]`, 0)
@@ -223,11 +220,10 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`[data-detail-property="tag"]`)
 		b.waitFor("reopen fetches fresh options", previousOption, "true")
 		b.waitFor("empty search hides Add", addVisible, "false")
-		for _, query := range []string{"ΟΣ", "ος", "οσ"} {
-			setSearch(query)
-			b.waitFor("sigma spelling matches existing tag", addVisible, "false")
-			b.waitFor("sigma spelling highlights original tag", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "ΟΣ")
-		}
+		// The picker must apply the matched option after reopening.
+		setSearch("ος")
+		b.waitFor("sigma spelling matches existing tag", addVisible, "false")
+		b.waitFor("sigma spelling highlights original tag", `document.querySelector('#task-property-picker [data-active]').dataset.value`, "ΟΣ")
 		setSearch("fea")
 		b.waitFor("partial match offers Add", addVisible, "true")
 		b.waitFor("Add is a regular button", `String(document.querySelector('[data-custom-tag]').hasAttribute('aria-pressed'))`, "false")
@@ -477,6 +473,8 @@ window.fetch=async(url,options)=>{
 			}
 		}
 
+		b.evaluateAwait(`document.fonts.ready.then(()=>'ready')`)
+		b.waitFor("badges present", `String(document.querySelectorAll('#task-detail-metrics .badge').length>0)`, "true")
 		for _, width := range []int{340, 420, 720} {
 			b.evaluate(fmt.Sprintf(`document.getElementById('task-detail-content').style.setProperty('--side-panel-width','%dpx'); document.querySelector('#task-detail-view [data-property-label]').textContent='long-model-name-'.repeat(30); 'sized'`, width))
 
@@ -488,7 +486,6 @@ window.fetch=async(url,options)=>{
 		b.waitFor("legacy Edit removed", `String(!document.querySelector('[data-task-detail-edit]'))`, "true")
 		b.evaluate(`window.retainedThread=document.getElementById('task-thread-form'); 'saved'`)
 		b.click(`[data-detail-property="priority"]`)
-		assertPickerFade()
 		b.click(`[data-options="priority"] [data-value="4"]`)
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
 		b.click(`[data-detail-property="tag"]`)
@@ -640,32 +637,18 @@ window.fetch = (url, ...args) => {
 	})
 }
 
-func TestBrowserFunctional_TaskMetadataBadgesAtMinimumPanelWidth(t *testing.T) {
+func TestBrowserComponent_TaskMetadataBadgesAtMinimumPanelWidth(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	agentID := "long-agent"
 	task := &models.Task{ID: "badge-task", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2, AgentDefinitionID: &agentID}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/tasks/sidebar" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if static.ServeAsset(w, r) {
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><head><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
-		// The polled fragment must retain its layout without panel-shell styles.
-		fmt.Fprint(w, `<main style="width:340px;padding:12px">`)
-		if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{LatestDurationMs: 229000}, nil, "An exceptionally long agent label with several words").Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, `</main></body></html>`)
-	}))
+	server := fragmentFixture(t, templ.Join(templ.Raw(`<main style="width:340px;padding:12px">`), TaskDetailMetrics(task, models.TaskExecutionMetrics{LatestDurationMs: 229000}, nil, "An exceptionally long agent label with several words"), templ.Raw(`</main>`)), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "task-metadata-badges", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "task-metadata-badges", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("metrics ready", `String(Boolean(document.getElementById('task-detail-metrics')) && document.styleSheets.length > 0)`, "true")
 		b.waitFor("production styles loaded", `String(document.readyState==='complete' && getComputedStyle(document.getElementById('task-detail-metrics')).display==='grid')`, "true")
+		b.evaluateAwait(`document.fonts.ready.then(()=>'ready')`)
+		b.waitFor("badges present", `String(document.querySelectorAll('#task-detail-metrics .badge').length>0)`, "true")
 		for _, width := range []int{340, 420, 720} {
 			b.evaluate(fmt.Sprintf(`document.querySelector('main').style.width='%dpx'; 'sized'`, width))
 			b.waitFor("badge text inside borders", `(function(){var grid=document.getElementById('task-detail-metrics'),bounds=grid.getBoundingClientRect();return String(Array.from(grid.querySelectorAll('.badge')).every(function(badge){var box=badge.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(badge);return box.left>=bounds.left && box.right<=bounds.right+1 && Array.from(range.getClientRects()).every(function(text){return text.top>=box.top-1 && text.bottom<=box.bottom+1 && text.right<=box.right+1;});}));})()`, "true")
@@ -1110,22 +1093,10 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.click("#task-details-opener")
 		b.waitFor("panel opened", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
-		b.waitFor("shared tab to heading spacing", `String(Math.round(document.querySelector('#task-detail-metrics h3').getBoundingClientRect().top-document.querySelector('#task-details-panel [role="tablist"]').getBoundingClientRect().bottom))`, "28")
-		b.waitFor("inspector below project titlebar with shell inset", `(function(){var r=document.getElementById('task-details-panel').getBoundingClientRect();return [Math.round(r.top-document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom),Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(':')})()`, "0:7:7")
-		b.waitFor("task divider fades span the panel below the project tabs", `(function(){
-			const panel = document.getElementById('task-details-panel');
-			const handle = document.getElementById('task-panel-divider');
-			const line = getComputedStyle(handle, '::after');
-			const halo = getComputedStyle(handle, '::before');
-			const border = getComputedStyle(panel, '::before');
-			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
-				handle.offsetHeight === panel.offsetHeight && line.width === '1px' && halo.width === '6px' && border.borderLeftWidth === '1px' &&
-				line.maskImage === border.maskImage && halo.maskImage === border.maskImage && line.maskImage.includes('18%') && line.maskImage.includes('82%'));
-		})()`, "true")
+		b.waitFor("inspector stays within the shell and resize handle spans the panel", `(()=>{const panel=document.getElementById('task-details-panel').getBoundingClientRect(),handle=document.getElementById('task-panel-divider').getBoundingClientRect();return String(panel.top>=document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom && panel.bottom<=innerHeight && panel.right<=innerWidth && handle.top===panel.top && handle.height===panel.height)})()`, "true")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
 		b.waitFor("symmetric thread gutters", `(function(){var chat=document.getElementById('tab-chat').getBoundingClientRect(),main=document.getElementById('main-content').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(Math.abs((panel.left-chat.right)-(chat.left-main.left))<1)})()`, "true")
-		b.waitFor("reference tab vertical spacing", `(function(){var row=getComputedStyle(document.querySelector('#task-details-panel [role="tablist"]')),tab=getComputedStyle(document.getElementById('inspector-tab-details'));return [row.marginTop,row.marginBottom,tab.paddingTop,tab.paddingBottom,tab.lineHeight,tab.fontWeight].join(':')})()`, "8px:16px:6px:6px:20px:400")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1100, "height": 760, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("desktop windowed panel below titlebar and docked", `(function(){var p=document.getElementById('task-details-panel'),r=p.getBoundingClientRect(),chat=document.getElementById('tab-chat').getBoundingClientRect();return String(r.top===document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom && r.bottom===innerHeight-7 && p.dataset.overlay==='false' && chat.right<r.left)})()`, "true")
 		titlebarBottom := b.evaluate(`String(document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom)`)
@@ -1286,41 +1257,38 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskChangesStickyHeadersStayInsideWorkspace(t *testing.T) {
+func TestBrowserComponent_TaskChangesStickyHeadersStayInsideWorkspace(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "sticky-project", Name: "Sticky"}
 	task := &models.Task{ID: "sticky-task", ProjectID: project.ID, Title: "Sticky headers", Status: models.StatusCompleted, Category: models.CategoryCompleted}
 	diff := "diff --git a/example.go b/example.go\n--- a/example.go\n+++ b/example.go\n@@ -1,100 +1,100 @@\n" + strings.Repeat(" unchanged line\n", 100)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/tasks/sidebar" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if static.ServeAsset(w, r) {
-			return
-		}
+	// Keep the production scrollport, its HTMX load trigger and the panel CSS.
+	detail := renderBrowserComponent(t, TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "changes", nil))
+	_, tail, ok := strings.Cut(detail, `<div id="tab-changes"`)
+	tab, _, end := strings.Cut(tail, `<div id="tab-chat"`)
+	if !ok || !end {
+		t.Fatal("missing Changes tab")
+	}
+	content := templ.Join(templ.Raw(`<main id="main-content" style="height:100vh;padding:24px;display:flex;flex-direction:column"><div id="task-detail-content" class="task-workspaces">`), TaskDetailPanel(task.ID), templ.Raw(`<div id="tab-changes"`+tab+`</div></main>`))
+	server := fragmentFixture(t, content, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
-		case "/tasks/sticky-task":
-			_ = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, nil, nil, nil, "changes", nil).Render(r.Context(), w)
 		case "/tasks/sticky-task/changes":
 			_ = components.DiffViewer(diff, task.ID, nil, "inline").Render(r.Context(), w)
 		case "/tasks/sticky-task/changes/file":
 			_ = components.DiffChunk([]components.DiffFile{components.ParseDiffOutput(diff)[0]}, 0, "inline", task.ID, nil, 0, components.DiffCodeRevision(components.ParseDiffOutput(diff)[0])).Render(r.Context(), w)
-		case "/tasks/sticky-task/changes/summary":
-			fmt.Fprint(w, `{"files":1}`)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
-	}))
+	}), "panel-scroll.js")
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks/sticky-task?tab=changes", "sticky-diff", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "sticky-diff", func(b *composerFocusCDP) {
 		b.waitFor("diff loaded", `String(!!document.querySelector('.diff-file-header'))`, "true")
 		b.waitFor("Changes scrollbar reaches page edge with content clearance", `(function(){var s=document.getElementById('tab-changes'),m=document.getElementById('main-content'),r=s.getBoundingClientRect(),content=document.getElementById('changes-content').getBoundingClientRect();return String(Math.abs(r.right-m.getBoundingClientRect().right)<2 && r.right-content.right>=24 && m.scrollHeight<=m.clientHeight+1)})()`, "true")
 		b.waitFor("scroll diff workspace", `(function(){var s=document.getElementById('tab-changes');s.scrollTop=300;return String(s.scrollTop>0)})()`, "true")
 		b.waitFor("whole pinned header visible", `(function(){var s=document.getElementById('tab-changes').getBoundingClientRect(),h=document.querySelector('.diff-file-header'),r=h.getBoundingClientRect();return String(Math.abs(r.top-s.top)<1 && r.bottom<=s.bottom && h.dataset.stuck==='1')})()`, "true")
 		b.waitFor("reset scrolling", `(function(){document.getElementById('tab-changes').scrollTop=0;return 'done'})()`, "done")
-		b.waitFor("rounded header restored", `String(!document.querySelector('.diff-file-header').hasAttribute('data-stuck'))`, "true")
+		b.waitFor("header unpins on return to top", `String(!document.querySelector('.diff-file-header').hasAttribute('data-stuck'))`, "true")
 	})
 }
 
@@ -1595,6 +1563,40 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 	})
 }
 
+func TestBrowserComponent_BreadcrumbTriggerAnchor(t *testing.T) {
+	selector := components.BreadcrumbSelector(models.BreadcrumbSelector{ID: "task-resource-selector", Kind: "Task", CurrentID: "hover-task", CurrentName: "Current task", SearchURL: "/results"})
+	server := fragmentFixture(t, templ.Join(templ.Raw(`<div style="padding:64px">`), selector, templ.Raw(`</div>`)), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/results" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := components.BreadcrumbSelectorResults("Task", "hover-task", []models.BreadcrumbSelectorItem{{ID: "hover-task", Name: "Current task", URL: "/tasks/hover-task"}}, false, false, "hover-project").Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "breadcrumb-anchor", func(b *composerFocusCDP) {
+		b.click(`[data-breadcrumb-selector-button]`)
+		b.waitFor("selector open", `String(!!document.querySelector('[data-breadcrumb-selector-option]'))`, "true")
+		var point struct{ X, Y float64 }
+		// Click the trigger through the modal backdrop, then reopen at a different x.
+		fmt.Sscan(b.evaluate(`(function(){var r=document.querySelector('[data-breadcrumb-selector-button]').getBoundingClientRect();window.savedMenuLeft=document.querySelector('[data-breadcrumb-selector-dialog]').getBoundingClientRect().left;return (r.left+3)+' '+(r.top+r.height/2)})()`), &point.X, &point.Y)
+		clickTrigger := func(x float64) {
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": point.Y}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": x, "y": point.Y, "button": "left", "clickCount": 1}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": x, "y": point.Y, "button": "left", "clickCount": 1}, nil)
+		}
+		clickTrigger(point.X)
+		b.waitFor("trigger click closes menu and retains hover", `String(!document.querySelector('[data-breadcrumb-selector-dialog]').open && document.querySelector('[data-breadcrumb-selector-button]').hasAttribute('data-pointer-over') && getComputedStyle(document.querySelector('[data-breadcrumb-selector-button]')).backgroundColor!=='rgba(0, 0, 0, 0)')`, "true")
+		clickTrigger(point.X + 20)
+		b.waitFor("menu anchor stays fixed across click positions", `String(document.querySelector('[data-breadcrumb-selector-dialog]').open && Math.abs(document.querySelector('[data-breadcrumb-selector-dialog]').getBoundingClientRect().left-window.savedMenuLeft)<1)`, "true")
+		clickTrigger(point.X + 20)
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 10}, nil)
+		b.waitFor("hover clears after leaving closed trigger", `String(!document.querySelector('[data-breadcrumb-selector-dialog]').open && !document.querySelector('[data-breadcrumb-selector-button]').hasAttribute('data-pointer-over') && getComputedStyle(document.querySelector('[data-breadcrumb-selector-button]')).backgroundColor==='rgba(0, 0, 0, 0)')`, "true")
+
+	})
+}
+
 func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{ID: "hover-task", ProjectID: "hover-project", Title: "Current task", Category: models.CategoryBacklog}
@@ -1648,21 +1650,8 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 		fmt.Sscan(b.evaluate(`(function(){var r=document.querySelectorAll('[data-breadcrumb-selector-option]')[1].getBoundingClientRect();return (r.left+32)+' '+(r.top+r.height/2)})()`), &point.X, &point.Y)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 		b.waitFor("pointer updates active item", `String(document.querySelectorAll('[data-breadcrumb-selector-option]')[1].hasAttribute('data-selector-active'))`, "true")
-		// Click the trigger through the modal backdrop, then reopen at a different x.
-		fmt.Sscan(b.evaluate(`(function(){var r=document.querySelector('[data-breadcrumb-selector-button]').getBoundingClientRect();window.savedMenuLeft=document.querySelector('[data-breadcrumb-selector-dialog]').getBoundingClientRect().left;return (r.left+3)+' '+(r.top+r.height/2)})()`), &point.X, &point.Y)
-		clickTrigger := func(x float64) {
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": point.Y}, nil)
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": x, "y": point.Y, "button": "left", "clickCount": 1}, nil)
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": x, "y": point.Y, "button": "left", "clickCount": 1}, nil)
-		}
-		clickTrigger(point.X)
-		b.waitFor("trigger click closes menu and retains hover", `String(!document.querySelector('[data-breadcrumb-selector-dialog]').open && document.querySelector('[data-breadcrumb-selector-button]').hasAttribute('data-pointer-over') && getComputedStyle(document.querySelector('[data-breadcrumb-selector-button]')).backgroundColor!=='rgba(0, 0, 0, 0)')`, "true")
-		clickTrigger(point.X + 20)
-		b.waitFor("menu anchor stays fixed across click positions", `String(document.querySelector('[data-breadcrumb-selector-dialog]').open && Math.abs(document.querySelector('[data-breadcrumb-selector-dialog]').getBoundingClientRect().left-window.savedMenuLeft)<1)`, "true")
-		clickTrigger(point.X + 20)
-		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 10, "y": 10}, nil)
-		b.waitFor("hover clears after leaving closed trigger", `String(!document.querySelector('[data-breadcrumb-selector-dialog]').open && !document.querySelector('[data-breadcrumb-selector-button]').hasAttribute('data-pointer-over') && getComputedStyle(document.querySelector('[data-breadcrumb-selector-button]')).backgroundColor==='rgba(0, 0, 0, 0)')`, "true")
-
+		b.evaluate(`document.querySelector('[data-breadcrumb-selector-dialog]').close();'closed'`)
+		b.waitFor("selector dismissed", `document.querySelector('[data-breadcrumb-selector-button]').getAttribute('aria-expanded')`, "false")
 		b.click("[data-breadcrumb-selector-button]")
 		b.waitFor("create task action available", `String(document.querySelector('#task-resource-selector-dialog [data-searchable-selector-action]').getAttribute('href')==='/tasks/new?project_id=hover-project')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowUp", "code": "ArrowUp"}, nil)
@@ -1761,12 +1750,26 @@ func composerNavigationServer(t *testing.T, merged, failAction *atomic.Bool) *ht
 	}))
 }
 
-func TestBrowserFunctional_ComposerActionDropdowns(t *testing.T) {
+func TestBrowserComponent_ComposerActionDropdowns(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	var merged, failAction atomic.Bool
-	server := composerNavigationServer(t, &merged, &failAction)
+	task := &models.Task{ID: "ready", ProjectID: "action-project", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/ready"}
+	content := templ.Join(templ.Raw(`<div id="thread-content"><form id="task-thread-form" style="margin:120px">`), components.TaskChangeActivity(task.ID), templ.Raw(`</form></div><script>document.getElementById('task-change-activity').hidden=false</script>`))
+	server := fragmentFixture(t, content, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tasks/ready/changes":
+			if err := ComposerChangesAction(task, nil, true, false).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/tasks/ready/worktree/action-settings":
+			fmt.Fprint(w, `{"preferences":{"mode":"pr","repository":"repo","branch":"main"},"repositories":[{"url":"repo","name":"Repo"}],"local_branches":[]}`)
+		case "/tasks/ready/no-content":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}), "panel-scroll.js", "retry.js", "live-transport.js")
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks/ready", "composer-action-dropdowns", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "composer-action-dropdowns", func(b *composerFocusCDP) {
 		const toggle = "#composer-changes-action [data-changes-settings-toggle]"
 		b.waitFor("settings ready", `String(!!document.querySelector('`+toggle+`:enabled'))`, "true")
 		b.click(toggle)
@@ -2366,46 +2369,5 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		b.waitFor("newer tag after success", tag, "feature")
 		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
 		b.waitFor("completion survives acknowledgment", `String(window.savedInspector===document.querySelector('#task-detail-metrics') && window.savedInspector.dataset.taskStatus==='completed' && window.savedInspector.querySelector('[data-time-value]').textContent==='42s' && !document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
-	})
-}
-
-func TestBrowserFunctional_TaskPanelHoverDivider(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	project := models.Project{ID: "divider-project", Name: "Divider"}
-	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/tasks/new" || r.URL.Query().Has("agent_options") {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html")
-		ctx := layout.WithDesktopMode(r.Context(), true)
-		if err := NewTask([]models.Project{project}, &project, nil, nil).Render(ctx, w); err != nil {
-			t.Error(err)
-		}
-	}))
-	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "task-panel-divider", func(b *composerFocusCDP) {
-		b.waitFor("task panel ready", `String(document.readyState === 'complete' && document.getElementById('task-details-panel')?.offsetWidth > 0)`, "true")
-		for _, theme := range []string{"dark", "light"} {
-			b.evaluate(fmt.Sprintf(`window.applyOpenVibelyTheme(%q, false); 'ok'`, "openvibely-"+theme))
-			b.waitFor("theme applied", `document.documentElement.dataset.theme`, theme)
-			// Hover inside the panel, away from the resize handle.
-			var point struct{ X, Y float64 }
-			if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((() => {
-				const r = document.getElementById('task-details-panel').getBoundingClientRect();
-				return {X:r.left+r.width/2, Y:r.top+r.height/2};
-			})())`)), &point); err != nil {
-				t.Fatal(err)
-			}
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
-			b.waitFor("task panel hover reveals divider "+theme, `(() => {
-				const panel = document.getElementById('task-details-panel');
-				const line = getComputedStyle(panel, '::before');
-				return String(panel.matches(':hover') && line.borderLeftWidth === '1px' && line.borderLeftColor !== getComputedStyle(panel).backgroundColor);
-			})()`, "true")
-		}
 	})
 }

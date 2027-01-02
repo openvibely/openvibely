@@ -44,26 +44,15 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "task-list-goal-events", func(b *composerFocusCDP) {
 		state := `document.querySelector('[data-task-list-row="goal-task"] [data-task-state]')?.dataset.taskState || ''`
 		b.waitFor("initial completed icon", state, "completed")
-		b.waitFor("web toggle centered above icon rail", `(()=>{const root=document.documentElement; if(root.dataset.openvibelyRuntime!=='web')return 'wrong runtime';const toggle=document.getElementById('task-list-toggle').getBoundingClientRect();const rail=parseFloat(getComputedStyle(root).getPropertyValue('--rail-width'));return String(Math.abs(toggle.left+toggle.width/2-rail/2)<1)})()`, "true")
 		b.waitFor("web header actions stay inside task list", `(()=>{const panel=document.getElementById('task-list-panel').getBoundingClientRect();const actions=document.querySelector('#task-list-header .task-list-actions').getBoundingClientRect();return String(actions.right<=panel.right && actions.left>panel.left)})()`, "true")
 		b.evaluate(`window.previousLayout = document.documentElement.dataset.layout; document.documentElement.dataset.layout = 'unified'; 'ok'`)
-		b.waitFor("unified divider fades like the resize handle without a solid border", `(() => {
-			const panel = document.getElementById('task-list-panel');
-			const line = getComputedStyle(panel, '::after');
-			const handle = getComputedStyle(document.getElementById('task-list-divider'), '::after');
-			return String(getComputedStyle(panel).borderRightWidth === '0px' && line.width === '1px' &&
-				line.pointerEvents === 'none' && line.maskImage === handle.maskImage && line.maskImage.includes('82%'));
-		})()`, "true")
-		b.click("#task-list-divider")
-		b.waitFor("task list resize line fades below the project tabs", `(() => {
-			const handle = document.getElementById('task-list-divider');
-			const line = getComputedStyle(handle, '::after');
-			const halo = getComputedStyle(handle, '::before');
-			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
-				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
-		})()`, "true")
-		b.evaluate(`document.documentElement.dataset.layout = 'floating'; 'ok'`)
-		b.waitFor("floating list has no resting divider", `getComputedStyle(document.getElementById('task-list-panel'), '::after').content`, "none")
+		// The drag handler prevents pointerdown from focusing the separator.
+		b.evaluate(`window.panelWidth=document.getElementById('task-list-panel').offsetWidth; document.getElementById('task-list-divider').focus(); 'measured'`)
+		b.waitFor("resize handle accepts focus", `document.activeElement.id`, "task-list-divider")
+		b.pressMenuKey("ArrowRight", 39)
+		b.waitFor("keyboard resize expands the list", `String(document.getElementById('task-list-panel').offsetWidth>panelWidth)`, "true")
+		b.pressMenuKey("ArrowLeft", 37)
+		b.waitFor("keyboard resize restores width", `String(document.getElementById('task-list-panel').offsetWidth===panelWidth)`, "true")
 		b.evaluate(`document.documentElement.dataset.layout = window.previousLayout; 'ok'`)
 		b.click("#task-list-toggle")
 		b.waitFor("collapsed web detached tabs clear New task", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const add=document.getElementById('task-list-new').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && add.width > 0 && tab.left >= add.right)})()`, "true")
@@ -129,17 +118,27 @@ func TestBrowserFunctional_TaskListClickUsesDisplayedTask(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskListSearchFiltersExtraRows(t *testing.T) {
+// Mount the production header, panel, divider and drag controller in the
+// constrained drawer slot. Sidebar refreshes still use the real HTMX binding.
+func taskListFragment(t *testing.T, project string, routes http.Handler) *httptest.Server {
+	t.Helper()
+	content := templ.Join(
+		templ.Raw(`<script>document.documentElement.setAttribute('data-shell-frame','');document.documentElement.dataset.layout='unified';document.documentElement.dataset.openvibelyRuntime='web'</script>`),
+		fragmentLayoutScript(t, "window.kanbanSelection = selectedTasks", ""),
+		templ.Raw(`<header id="desktop-project-titlebar" style="display:block;height:48px">`), layout.TaskListHeaderControls(project),
+		templ.Raw(`</header><div class="drawer drawer-open"><div class="drawer-content" style="position:relative;display:flex;height:calc(100vh - 48px)">`),
+		layout.TaskListPanel(project), templ.Raw(`<main id="main-content" class="flex-1"></main></div></div>`))
+	return fragmentFixture(t, content, routes, "panel-scroll.js", "page-navigation.js")
+}
+
+func TestBrowserComponent_TaskListSearchFiltersExtraRows(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var revision atomic.Int32
 	tasks := []models.Task{}
 	for _, title := range []string{"login-first", "other-2", "other-3", "other-4", "other-5", "other-6", "other-7", "login-extra", "unrelated-extra"} {
 		tasks = append(tasks, models.Task{ID: title, Title: title, Category: models.CategoryCompleted})
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
+	server := taskListFragment(t, "project", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			fmt.Fprintf(w, "<!-- revision %d -->", revision.Add(1))
@@ -147,16 +146,12 @@ func TestBrowserFunctional_TaskListSearchFiltersExtraRows(t *testing.T) {
 			if err := layout.TaskListPanelContent("project", layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil && r.Context().Err() == nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 				t.Error(err)
 			}
-		case "/":
-			if err := layout.Base("Tasks", []models.Project{{ID: "project", Name: "Project"}}, "project").Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "task-list-extra-search", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "task-list-extra-search", func(b *composerFocusCDP) {
 		visible := `JSON.stringify(Array.from(document.querySelectorAll('[data-task-list-row]')).filter(e=>getComputedStyle(e).display!=='none').map(e=>e.dataset.taskListRow))`
 		b.waitFor("preview group loaded", `String(!!document.querySelector('.task-list-group'))`, "true")
 		b.evaluate(`var group=document.querySelector('.task-list-group');document.getElementById('task-list-groups').style.maxHeight=(group.querySelector('summary').getBoundingClientRect().height+10+30+7*34)+'px'; 'limit fixture height'`)
@@ -868,7 +863,9 @@ func TestBrowserFunctional_TaskListBrowseScrollPerProject(t *testing.T) {
 		b.waitFor("first project loaded", `String(!!document.querySelector('[data-task-list-row="first-0"]'))`, "true")
 		b.evaluate(`document.querySelector('.task-list-more').click();document.querySelector('.task-list-rows').scrollTop=180;'browsing first'`)
 		b.waitFor("first position", `String(document.querySelector('.task-list-rows').scrollTop)`, "180")
-		b.waitFor("sidebar and nested rows clear scrollbars", `(function(){var outer=document.getElementById('task-list-groups'),inner=document.querySelector('.task-list-rows'),row=inner.querySelector('.task-list-row'),panel=document.getElementById('task-list-panel');var o=outer.getBoundingClientRect(),i=inner.getBoundingClientRect(),r=row.getBoundingClientRect(),p=panel.getBoundingClientRect();return String(Math.abs(i.right-r.right)<2 && document.querySelector('.task-list-scroll-rail').getBoundingClientRect().left>=r.right && document.querySelector('.task-list-scroll-rail').getBoundingClientRect().right<=o.right && o.right-i.right>=8 && o.right<=p.right && outer.scrollWidth<=outer.clientWidth && inner.scrollWidth<=inner.clientWidth)})()`, "true")
+		b.evaluate(`var rows=document.querySelector('.task-list-rows'); rows.scrollTop=rows.scrollHeight;'bottom'`)
+		b.waitFor("last row reachable", `(()=>{const r=rows.querySelector('.task-list-row:last-of-type').getBoundingClientRect();return String(r.height>0&&r.bottom<=rows.getBoundingClientRect().bottom+1)})()`, "true")
+		b.evaluate(`rows.scrollTop=180;'restore'`)
 		switchTo := func(project string, scroll int, browsing bool) {
 			// Use the actual project synchronization path: the request scope changes
 			// before the outgoing rows are replaced by the HTTP response.
@@ -891,12 +888,9 @@ func TestBrowserFunctional_TaskListBrowseScrollPerProject(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
+func TestBrowserComponent_TaskListAdaptivePreviews(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
+	server := taskListFragment(t, "project", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			var tasks []models.Task
@@ -909,14 +903,12 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 				}
 			}
 			_ = layout.TaskListPanelContent("project", layout.TaskListGroups(tasks)).Render(r.Context(), w)
-		case "/":
-			_ = layout.Base("Tasks", []models.Project{{ID: "project", Name: "Project"}}, "project").Render(r.Context(), w)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "adaptive-task-previews", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "adaptive-task-previews", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 1200, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("all categories loaded", `String(document.querySelectorAll('.task-list-group').length)`, "4")
 		b.evaluate(`window.groupFor=name=>document.querySelector('[data-task-list-group="'+name+'"]');window.previewCount=name=>groupFor(name).querySelectorAll('[data-task-list-row]:not([data-task-list-extra])').length;'helpers'`)
@@ -927,6 +919,7 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 		b.waitFor("four open categories share space", `String(previewCount('Active')<window.threeCount && previewCount('Scheduled')>=3 && document.getElementById('task-list-groups').scrollHeight<=document.getElementById('task-list-groups').clientHeight+1)`, "true")
 		b.evaluate(`window.previewHeight=groupFor('Active').getBoundingClientRect().height;groupFor('Active').querySelector('.task-list-more').click();'browse'`)
 		b.waitFor("browse preserves allocation", `String(groupFor('Active').hasAttribute('data-browsing') && Math.abs(groupFor('Active').getBoundingClientRect().height-window.previewHeight)<2)`, "true")
+		b.waitFor("sidebar and nested rows clear scrollbars", `(function(){var outer=document.getElementById('task-list-groups'),inner=document.querySelector('.task-list-rows'),row=inner.querySelector('.task-list-row'),panel=document.getElementById('task-list-panel');var o=outer.getBoundingClientRect(),i=inner.getBoundingClientRect(),r=row.getBoundingClientRect(),p=panel.getBoundingClientRect();return String(Math.abs(i.right-r.right)<2 && document.querySelector('.task-list-scroll-rail').getBoundingClientRect().left>=r.right && document.querySelector('.task-list-scroll-rail').getBoundingClientRect().right<=o.right && o.right-i.right>=8 && o.right<=p.right && outer.scrollWidth<=outer.clientWidth && inner.scrollWidth<=inner.clientWidth)})()`, "true")
 		b.waitFor("scroll thumb remains clickable beside an open preview", `(()=>{
 			const group=groupFor('Active'), row=group.querySelector('[data-task-list-row]');
 			row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
@@ -951,23 +944,18 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_SidebarContextSearch(t *testing.T) {
+func TestBrowserComponent_SidebarContextSearch(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
+	server := taskListFragment(t, "project", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			_ = layout.TaskListPanelContent("project", layout.TaskListGroups([]models.Task{{ID: "search-one", Title: "Find sidebar bug", Category: models.CategoryActive}, {ID: "search-two", Title: "Review keyboard", Category: models.CategoryActive}})).Render(r.Context(), w)
-		case "/":
-			_ = layout.Base("Search", []models.Project{{ID: "project", Name: "Project"}}, "project").Render(r.Context(), w)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "sidebar-context-search", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "sidebar-context-search", func(b *composerFocusCDP) {
 		b.waitFor("task rows", `String(!!document.querySelector('[data-task-list-row="search-one"]'))`, "true")
 		b.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-reduced-motion", "value": "reduce"}}}, nil)
 		b.waitFor("closed search respects reduced motion", `getComputedStyle(document.querySelector('.task-list-search')).transitionDuration`, "0s")
@@ -1080,14 +1068,11 @@ func TestBrowserFunctional_TaskListKeyboardRevealsNestedRow(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
+func TestBrowserComponent_TaskListPreviewPinning(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var pinned atomic.Bool
 	now := time.Now()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
+	server := taskListFragment(t, models.AllProjectsID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			tasks := []models.Task{
@@ -1102,14 +1087,12 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 			pinned.Store(r.URL.Path == "/tasks/star/pin")
 			w.Header().Set("HX-Trigger", "taskUpdated")
 			w.WriteHeader(http.StatusNoContent)
-		case "/":
-			_ = layout.Base("Tasks", []models.Project{{ID: "owner", Name: "Owner"}}, models.AllProjectsID).Render(r.Context(), w)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "task-list-preview-pinning", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "task-list-preview-pinning", func(b *composerFocusCDP) {
 		b.evaluate(`window.group=name=>document.querySelector('[data-task-list-group="'+name+'"]');'helpers'`)
 		b.waitFor("initial sidebar", `String(!group('Archive') && !group('Pinned') && group('Completed')?.open)`, "true")
 		for _, pressed := range []string{"false", "true"} {

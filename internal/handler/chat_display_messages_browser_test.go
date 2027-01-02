@@ -49,15 +49,16 @@ func TestBrowserFunctional_ChatResponseBrowserScrollsWithoutPaging(t *testing.T)
  await paint();
  if(document.querySelector('[data-message-window]'))throw Error('response still paged');
  if(Array.from(messages().querySelectorAll('button')).some(b=>/^(Earlier|Latest) messages$/.test(b.textContent.trim())))throw Error('response paging control remains');
- for(let i=0;i<3;i++){
+ const scrollToMessage=async(top,text)=>{
   const m=messages();
-  m.dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));
-  m.scrollTop=0;m.dispatchEvent(new Event('scroll'));
+  m.scrollTop=top;m.dispatchEvent(new Event('scroll'));
   await window.renderVisibleChatRows?.(m);
-  await wait(()=>shown('visible-00'));
-  m.scrollTop=m.scrollHeight;m.dispatchEvent(new Event('scroll'));
-  await window.renderVisibleChatRows?.(m);
-  await wait(()=>shown('visible-39'));
+  await wait(()=>shown(text));
+ };
+ for(let i=0;i<3;i++){
+  messages().dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));
+  await scrollToMessage(0,'visible-00');
+  await scrollToMessage(messages().scrollHeight,'visible-39');
  }
  const previous=messages();
  await window.htmx.ajax('GET',location.pathname+location.search,{target:'#main-content',swap:'innerHTML'});

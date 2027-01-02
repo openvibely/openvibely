@@ -1,28 +1,41 @@
 package pages
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_NewTaskProjectMenuScroll(t *testing.T) {
+func TestBrowserComponent_NewTaskProjectMenuScroll(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := make([]models.Project, 40)
 	for i := range projects {
 		projects[i] = models.Project{ID: fmt.Sprintf("project-%02d", i), Name: fmt.Sprintf("Project %02d", i)}
 	}
+	ctx := templateui.WithProjectNames(t.Context(), projects)
+	all := models.AllProjectsOption()
+	form := components.ChatInputForm(components.ChatInputFormConfig{
+		FormID: "task-thread-form", InputID: "task-message-input", PostEndpoint: newTaskPostURL(ctx, all.ID), TargetID: "main-content", ShowModelSelector: true, SelectedAgentID: "default",
+		DestinationScope: all.ID, ProjectSetupID: all.ID, ProjectDestinations: newTaskProjectDestinations(ctx, &all), ProjectChoices: newTaskProjectChoices(ctx, &all), ProjectInputID: "new-task-project",
+	})
+	var rendered bytes.Buffer
+	// The composer binds its destination to the inspector's form-associated input.
+	require.NoError(t, templ.Join(templateui.MenuStyles(), NewTaskProjectRow(&all, projects), form).Render(ctx, &rendered))
+	page := fragmentDocument(t, templ.Raw(`<main id="main-content" class="h-full flex flex-col justify-end">`+rendered.String()+`</main>`), "panel-scroll.js", "chat-input-requests.js", "model-provider-icons.js")
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
-		if r.URL.Path != "/tasks/new" {
+		if r.URL.Path != "/tasks/new" || r.URL.Query().Has("model_options") {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -30,16 +43,15 @@ func TestBrowserFunctional_NewTaskProjectMenuScroll(t *testing.T) {
 			fmt.Fprint(w, "[]")
 			return
 		}
-		if r.URL.Query().Has("model_options") {
-			w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "text/html")
+		if r.Header.Get("HX-Request") == "true" {
+			w.Write(rendered.Bytes())
 			return
 		}
-		ctx := templateui.WithProjectNames(r.Context(), projects)
-		all := models.AllProjectsOption()
-		require.NoError(t, NewTask(projects, &all, nil, nil).Render(ctx, w))
+		w.Write(page)
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "project-menu-scroll", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "project-menu-scroll", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.readyState==='complete' && document.getElementById('task-thread-form').dataset.destinationCatalogPending==='false')`, "true")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("overflow", `String(document.querySelector('[data-composer-destination-picker] .ov-menu-scroll').scrollHeight>document.querySelector('[data-composer-destination-picker] .ov-menu-scroll').clientHeight)`, "true")

@@ -217,7 +217,8 @@ window.addEventListener('DOMContentLoaded', function() {
     if (!document.querySelector('#global-row').textContent.includes('3 / 25 running · 2 queued')) fail('global counts not updated');
     await waitFor(()=>document.querySelector('#model-stats-tbody td')?.textContent.includes('Reference Model'), 'live model limits');
     if(document.querySelector('#model-stats-tbody input')) fail('model limits must be read-only');
-    await waitFor(function() { return document.querySelectorAll('#project-stats-tbody tr[id^="project-row-"]').length >= 56; }, 'expanded worker rows');
+    // The final two projects are the ones inserted during the two save attempts.
+    await waitFor(()=>document.getElementById('project-row-project-55') && document.getElementById('project-row-project-54'), 'expanded worker rows');
     globalInput=document.getElementById('limit-input-global');
     firstProjectInput=document.getElementById('limit-input-project-00');
     if(globalInput.value!=='30' || firstProjectInput.value!=='29' || firstProjectInput.max!=='30' || save.disabled) fail('refresh overwrote pending limits');
@@ -231,7 +232,8 @@ window.addEventListener('DOMContentLoaded', function() {
     document.getElementById('project-row-project-54').remove();
     save.click();
     // Deliver another admin's edit before the first save response can run.
-    workerListener({data:snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML});
+    const currentSnapshot=()=>snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML;
+    workerListener({data:currentSnapshot()});
     const added=document.getElementById('limit-input-project-54');
     if(!added.disabled) fail('new limit editable during save');
     if(other.value!=='8' || other.defaultValue!=='8' || !other.disabled) fail('untouched limit stale during save');
@@ -244,7 +246,7 @@ window.addEventListener('DOMContentLoaded', function() {
     snapshot.querySelector('#limit-input-global').defaultValue='30';
     snapshot.querySelector('#limit-input-project-00').defaultValue='24';
     snapshot.querySelector('#project-row-project-00 [data-unit=running]').textContent='0 / 24';
-    nextSnapshot=snapshot.outerHTML+document.getElementById('model-stats-tbody').outerHTML;
+    nextSnapshot=currentSnapshot();
     save.click();
     workerListener({data:nextSnapshot});
     const addedOnRetry=document.getElementById('limit-input-project-55');

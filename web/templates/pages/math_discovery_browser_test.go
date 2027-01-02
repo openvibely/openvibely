@@ -11,19 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-// Instrument math connection callbacks and any math observers, preserving the
-// production shell's other work. The baseline installs the old discovery observer.
-func mathDiscoveryServer(t *testing.T, initial string, afterScript ...string) *httptest.Server {
+// Instrument the shipped math callbacks and observers. Only the paired timing
+// profile needs the rest of the shell and its long transcript.
+func mathDiscoveryServer(t *testing.T, profile bool, initial string, afterScript ...string) *httptest.Server {
 	t.Helper()
-	base := renderBrowserComponent(t, layout.Base("Math discovery", nil, ""))
+
 	script := `<script src="` + static.URL("file-math.js") + `"></script>`
 	var transcript strings.Builder
 	transcript.WriteString(`<div id="math-transcript">`)
-	for i := 0; i < 400; i++ {
+	for i := 0; profile && i < 400; i++ {
 		fmt.Fprintf(&transcript, `<article><header>User %d</header><div><p>Plain text with <strong>formatting</strong>.</p><pre><code>example output</code></pre></div></article>`, i)
 	}
 	transcript.WriteString(`</div><div id="math-fragment"></div>`)
@@ -49,6 +50,14 @@ func mathDiscoveryServer(t *testing.T, initial string, afterScript ...string) *h
  document.head.append=(...nodes)=>{const script=nodes.find(n=>n.src?.includes('katex.min.js'));if(script){mathAttempts++;if(location.search.includes('retry')&&mathAttempts===1){queueMicrotask(()=>script.dispatchEvent(new Event('error')));return}const loaded=script.onload;script.onload=()=>{const render=katex.render;katex.render=(tex,node,options)=>{mathRenders.push({tex,options});return render(tex,node,options)};loaded()}}mathAppend(...nodes)};
  </script>`
 	replacement := transcript.String() + initial + instrumentation + script + `<script>window.MutationObserver=window.NativeMathObserver;customElements.define=window.mathDefine;</script>` + strings.Join(afterScript, "")
+	if !profile {
+		loader, err := conversationLoader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fragmentFixture(t, templ.Raw(loader+replacement), http.NotFoundHandler())
+	}
+	base := renderBrowserComponent(t, layout.Base("Math discovery", nil, ""))
 	if !strings.Contains(base, script) {
 		t.Fatal("math script missing from production shell")
 	}
@@ -66,10 +75,10 @@ func mathDiscoveryServer(t *testing.T, initial string, afterScript ...string) *h
 	}))
 }
 
-func TestBrowserFunctional_MathDiscovery(t *testing.T) {
-	server := mathDiscoveryServer(t, `<span id="initial-inline" data-math-tex="x=1"></span><div id="initial-display" data-math-tex="y=2" data-math-display="block"></div><div data-thread-refresh-preview><span data-math-tex="excluded"></span></div>`)
+func TestBrowserComponent_MathDiscovery(t *testing.T) {
+	server := mathDiscoveryServer(t, false, `<span id="initial-inline" data-math-tex="x=1"></span><div id="initial-display" data-math-tex="y=2" data-math-display="block"></div><div data-thread-refresh-preview><span data-math-tex="excluded"></span></div>`)
 	defer server.Close()
-	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/?retry", "math-discovery", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL+"/?retry", "math-discovery", func(b *composerFocusCDP) {
 		b.waitFor("failed initial load", `String(document.readyState==='complete'&&mathAttempts===1)`, "true")
 		b.evaluate(`document.getElementById('math-fragment').innerHTML='<div><ov-math data-math-tex="z=3">z=3</ov-math></div>'; 'ok'`)
 		b.waitFor("retry renders all queued equations", `String(mathRenders.length===3 && !!document.querySelector('#initial-display .katex-display'))`, "true")
@@ -79,6 +88,7 @@ func TestBrowserFunctional_MathDiscovery(t *testing.T) {
    if(mathRenders.map(r=>r.tex).sort().join(',')!=='x=1,y=2,z=3'||!document.querySelector('#initial-inline .katex')||!document.querySelector('#math-fragment .katex'))throw Error('queued equations not rendered once');
    if(mathStats.queries!==1)throw Error('load completion rescanned document');
    for(const {tex,options} of mathRenders){if(options.throwOnError!==false||options.trust!==false||options.maxExpand!==1000||options.maxSize!==20||options.displayMode!==(tex==='y=2'))throw Error('render options changed')}
+   document.querySelector('[data-thread-refresh-preview]').insertAdjacentHTML('beforeend','<ov-math data-math-tex="dynamic-preview"></ov-math>');
    if(document.querySelector('[data-thread-refresh-preview] [data-math-ready]'))throw Error('preview typeset');
    const fragment=document.getElementById('math-fragment');
    for(let i=0;i<20;i++){fragment.replaceChildren(document.createTextNode('stream '+i));await new Promise(resolve=>queueMicrotask(resolve))}
@@ -98,10 +108,10 @@ func TestBrowserFunctional_MathDiscovery(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_MathElementLifecycle(t *testing.T) {
-	server := mathDiscoveryServer(t, "", `<ov-math id="parsed-equation" data-math-tex="x=1">x=1</ov-math>`)
+func TestBrowserComponent_MathElementLifecycle(t *testing.T) {
+	server := mathDiscoveryServer(t, false, "", `<ov-math id="parsed-equation" data-math-tex="x=1">x=1</ov-math>`)
 	defer server.Close()
-	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/?retry", "math-element-lifecycle", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL+"/?retry", "math-element-lifecycle", func(b *composerFocusCDP) {
 		b.waitFor("initial native equation starts loading", `String(document.readyState==='complete' && mathAttempts===1)`, "true")
 		b.evaluate(`window.removedEquation=document.getElementById('parsed-equation');removedEquation.remove();document.getElementById('math-fragment').innerHTML='<ov-math data-math-tex="y=2">y=2</ov-math>'; 'ok'`)
 		b.waitFor("retry ignores disconnected equations", `String(mathAttempts===2 && mathRenders.length===1 && mathRenders[0].tex==='y=2' && !!document.querySelector('#math-fragment .katex'))`, "true")
@@ -132,7 +142,7 @@ func TestBrowserPerformance_MathDiscovery(t *testing.T) {
 	if os.Getenv("OPENVIBELY_MATH_PROFILE") != "1" {
 		t.Skip("set OPENVIBELY_MATH_PROFILE=1 for the 30 x 500-frame profile")
 	}
-	server := mathDiscoveryServer(t, "")
+	server := mathDiscoveryServer(t, true, "")
 	defer server.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL, "math-discovery-profile", func(b *composerFocusCDP) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)

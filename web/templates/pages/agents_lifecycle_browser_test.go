@@ -1,25 +1,16 @@
 package pages
 
 import (
-	"bytes"
-	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
-func TestBrowserFunctional_MemoryCuratorHookTogglePreservesContract(t *testing.T) {
+func TestBrowserComponent_MemoryCuratorHookTogglePreservesContract(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	var page bytes.Buffer
-	if err := AgentsContent(nil, nil).Render(context.Background(), &page); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write(page.Bytes())
-	}))
+	// The hook renderer and serializer are private to the AgentsContent script.
+	server := fragmentFixture(t, AgentsContent(nil, nil), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "memory-hook-toggle", func(browser *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "memory-hook-toggle", func(browser *composerFocusCDP) {
 		browser.waitFor("hook renderer", `typeof buildLifecycleHookRow`, "function")
 		result := browser.evaluate(`(function() {
  lifecycleProtectedAgent = true;
@@ -30,7 +21,8 @@ func TestBrowserFunctional_MemoryCuratorHookTogglePreservesContract(t *testing.T
  const contract = row.querySelector('[data-hook-field="output_contract"]');
  if (enabled.disabled || !contract.disabled || contract.value !== 'selected_memories') return 'invalid controls';
  for (const value of [false, true]) {
- enabled.checked = value;
+ enabled.click();
+ if (enabled.checked !== value) return "toggle failed";
  const saved = collectLifecycleHooksFromDOM()[0];
  if (saved.enabled !== value || saved.output_contract !== 'selected_memories' || saved.skill_key !== 'recall_memory') return 'invalid payload';
  }

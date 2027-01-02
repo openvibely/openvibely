@@ -7,26 +7,22 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-func TestBrowserFunctional_ScheduleDateTimePicker(t *testing.T) {
+func TestBrowserComponent_ScheduleDateTimePicker(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"></head><body><dialog id="editor"><form id="schedule"><button type="button" id="outside" onclick="window.outsideClicks=(window.outsideClicks||0)+1">Outside</button>`, static.URL("app.css"), static.URL("app-utilities.css"))
-		if err := components.ScheduleDateTime("2036-02-29T13:44").Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, `</form></dialog><script>document.getElementById('editor').showModal()</script></body></html>`)
-	}))
+	editor := templ.Join(
+		templ.Raw(`<dialog id="editor"><form id="schedule"><button type="button" id="outside" onclick="window.outsideClicks=(window.outsideClicks||0)+1">Outside</button>`),
+		components.ScheduleDateTime("2036-02-29T13:44"),
+		templ.Raw(`</form></dialog><script>document.getElementById('editor').showModal()</script>`),
+	)
+	server := fragmentFixture(t, editor, http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "schedule-datetime", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "schedule-datetime", func(b *composerFocusCDP) {
 		b.waitFor("editor ready", `String(!!document.getElementById("editor") && document.getElementById("editor").open && !!window.openScheduleDateTime)`, "true")
 		b.waitFor("readable initial value", `document.querySelector('[data-run-at-picker]').value`, "02/29/2036, 01:44 PM")
 		b.click(`[data-run-at-picker]`)

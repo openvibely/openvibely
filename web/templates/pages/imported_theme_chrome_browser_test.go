@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/themes"
@@ -37,7 +38,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 	}
 	fixture := `<div id="theme-pinned-header" class="diff-file-header bg-base-200" data-stuck="1" style="position:fixed;left:210px;top:350px;width:140px;height:30px;z-index:999999">Pinned</div><div id="theme-copy-host" class="chat-markdown"><pre style="position:fixed;left:210px;top:400px;width:100px;height:40px;margin:0;z-index:999999"><code>example</code></pre></div><input id="theme-file" type="file" class="file-input file-input-bordered"/><div data-card-selection-gutter><input id="theme-selection" type="checkbox" class="checkbox checkbox-sm"/></div><button class="diff-add-comment-btn">+</button><div class="review-inline-comment-bar"></div><div id="theme-notice" class="bg-base-200/60 text-base-content/70">Notice</div><div class="stats"><span class="stat-title">Label</span><span class="stat-value">12</span></div><div data-alert-markdown><p><code id="theme-alert-code">example</code></p></div><div data-search-empty-state class="rounded-box bg-base-200/60 p-8 text-center"><h3>No saved automations</h3><p class="mt-2 text-sm text-base-content/65">Create an automation.</p></div><div id="fixture-search">` + search.String() + `</div><div id="schedule-content">` + calendar.String() + `<div data-calendar-day="2026-10-16" class="schedule-day-selected">Fri</div><div data-calendar-hour="9" class="bg-base-200 schedule-time-label schedule-day-selected">9 AM</div><div id="fixture-schedule-card" class="bg-indigo-600 bg-opacity-30 border-l-2 border-indigo-500" data-schedule-card>Daily</div></div>
 <ul id="fixture-menu" class="ov-menu ov-menu-actions dropdown-content menu"><li><button type="button">Action</button></li></ul>
-<div id="fixture-settings-card" class="card bg-base-100 shadow-sm border border-base-300">Card<input id="fixture-input" class="input input-bordered"/></div><div id="fixture-stats" class="stats shadow w-full bg-base-100"><div class="stat">S</div></div><div id="fixture-bubble" class="chat-bubble-assistant-msg rounded-xl p-4">Bubble</div><form id="fixture-composer" class="chat-input-container rounded-xl p-4"></form><div id="fixture-picker">` + picker.String() + `</div><span id="fixture-deletions" style="color: var(--ov-diff-del-fg)">-4</span><span id="fixture-primary-text" class="text-primary">P</span><span id="fixture-running" class="task-state-running">Running</span><span id="fixture-primary-badge" class="badge badge-primary">New</span><div id="fixture-column" class="kanban-column bg-base-300"><div id="fixture-column-card" class="card bg-base-100">Card</div><div id="fixture-selected-card" class="card bg-base-100 border border-base-300 task-selected">Selected</div></div><div id="fixture-hover-card" data-search-card class="card bg-base-100 border border-base-300 hover:border-primary/40 cursor-pointer" style="position:fixed;left:300px;top:150px;width:120px;height:60px;z-index:99999">Card</div><input id="fixture-toggle-on" type="checkbox" class="toggle toggle-primary toggle-sm" checked/><input id="fixture-toggle-off" type="checkbox" class="toggle toggle-secondary toggle-sm"/><div id="probe"></div>`
+<div id="fixture-settings-card" class="card bg-base-100 shadow-sm border border-base-300">Card<input id="fixture-input" class="input input-bordered"/></div><div id="fixture-stats" class="stats shadow w-full bg-base-100"><div class="stat">S</div></div>` + themeChatSamples + `<div id="fixture-picker">` + picker.String() + `</div><span id="fixture-deletions" style="color: var(--ov-diff-del-fg)">-4</span><span id="fixture-primary-text" class="text-primary">P</span><span id="fixture-running" class="task-state-running">Running</span><span id="fixture-primary-badge" class="badge badge-primary">New</span><div id="fixture-column" class="kanban-column bg-base-300"><div id="fixture-column-card" class="card bg-base-100">Card</div><div id="fixture-selected-card" class="card bg-base-100 border border-base-300 task-selected">Selected</div></div><div id="fixture-hover-card" data-search-card class="card bg-base-100 border border-base-300 hover:border-primary/40 cursor-pointer" style="position:fixed;left:300px;top:150px;width:120px;height:60px;z-index:99999">Card</div><input id="fixture-toggle-on" type="checkbox" class="toggle toggle-primary toggle-sm" checked/><input id="fixture-toggle-off" type="checkbox" class="toggle toggle-secondary toggle-sm"/><div id="probe"></div>`
 	var taskCard bytes.Buffer
 	if err := components.TaskCard(models.Task{ID: "theme-title", Title: "Theme task", Prompt: "Task description", Status: models.StatusPending}, "p1", "active", nil, nil).Render(context.Background(), &taskCard); err != nil {
 		t.Fatal(err)
@@ -103,23 +104,6 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 		browser.waitFor("page body ready", `String(document.readyState !== 'loading' && !!document.getElementById('fixture-hover-card') && !!document.getElementById('desktop-project-titlebar'))`, "true")
 		// Set layout preferences explicitly so theme assertions do not depend on app defaults.
 		browser.evaluate(`document.documentElement.setAttribute('data-thread-width','full'); document.documentElement.setAttribute('data-assistant-bubbles','on'); document.documentElement.setAttribute('data-board-columns','filled'); 'ok'`)
-		for _, mode := range []string{"light", "dark"} {
-			browser.evaluate(`window.openVibelyThemes.apply('openvibely-` + mode + `'); 'ok'`)
-			for _, theme := range themes.Catalog() {
-				if theme.Mode != mode || theme.ID == "openvibely-layered" { // Legacy ID migrates to the native Dark theme.
-					continue
-				}
-				browser.evaluate(`window.openVibelyThemes.apply('` + theme.ID + `'); 'ok'`)
-				if mode == "dark" {
-					browser.waitFor(theme.ID+" chat surfaces have no shadow", `['#fixture-bubble','#fixture-composer'].map(function(s){return getComputedStyle(document.querySelector(s)).boxShadow;}).join()`, "none,none")
-				} else {
-					browser.waitFor(theme.ID+" chat surfaces share card shadow", `(function(){var c=getComputedStyle(document.querySelector('#fixture-settings-card')).boxShadow;return String(c!=='none'&&['#fixture-bubble','#fixture-composer'].every(function(s){return getComputedStyle(document.querySelector(s)).boxShadow===c;}));})()`, "true")
-				}
-				browser.evaluate(`document.documentElement.setAttribute('data-thread-width','focused'); 'ok'`)
-				browser.waitFor(theme.ID+" compact composer has no shadow", `getComputedStyle(document.querySelector('#fixture-composer')).boxShadow`, "none")
-				browser.evaluate(`document.documentElement.setAttribute('data-thread-width','full'); 'ok'`)
-			}
-		}
 		browser.evaluate(`window.openVibelyThemes.apply('vscode-kimbie-dark');
 			window.themeColor = function(value, property) { var probe = document.getElementById('probe'); probe.style[property || 'backgroundColor'] = value; return getComputedStyle(probe)[property || 'backgroundColor']; };
 			window.computed = function(selector, property) { return getComputedStyle(document.querySelector(selector))[property]; };
@@ -410,5 +394,33 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.waitFor("native dark search matches card search "+property, `String(window.computed('#fixture-search .kanban-search', '`+property+`') === getComputedStyle(document.querySelector('[data-card-search="themes"]').parentElement)['`+property+`'])`, "true")
 		}
 		browser.waitFor("native dark search uses card color", `window.near('#fixture-search .kanban-search', 'backgroundColor', '#191e24')`, "ok")
+	})
+}
+
+const themeChatSamples = `<div id="fixture-bubble" class="chat-bubble-assistant-msg rounded-xl p-4">Bubble</div><form id="fixture-composer" class="chat-input-container rounded-xl p-4"></form>`
+
+func TestBrowserComponent_ThemeChatSurfaces(t *testing.T) {
+	content := templ.Join(fragmentThemeController(t), templ.Raw(`<div id="fixture-settings-card" class="card bg-base-100 shadow-sm border border-base-300">Card</div>`+themeChatSamples))
+	server := fragmentFixture(t, content, http.NotFoundHandler())
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "theme-chat-surfaces", func(browser *composerFocusCDP) {
+		browser.evaluate(`document.documentElement.setAttribute('data-thread-width','full');document.documentElement.setAttribute('data-assistant-bubbles','on');'ok'`)
+		for _, mode := range []string{"light", "dark"} {
+			browser.evaluate(`window.applyOpenVibelyTheme('openvibely-` + mode + `'); 'ok'`)
+			for _, theme := range themes.Catalog() {
+				if theme.Mode != mode || theme.ID == "openvibely-layered" { // Legacy ID migrates to the native Dark theme.
+					continue
+				}
+				browser.evaluate(`window.applyOpenVibelyTheme('` + theme.ID + `'); 'ok'`)
+				if mode == "dark" {
+					browser.waitFor(theme.ID+" chat surfaces have no shadow", `['#fixture-bubble','#fixture-composer'].map(function(s){return getComputedStyle(document.querySelector(s)).boxShadow;}).join()`, "none,none")
+				} else {
+					browser.waitFor(theme.ID+" chat surfaces share card shadow", `(function(){var c=getComputedStyle(document.querySelector('#fixture-settings-card')).boxShadow;return String(c!=='none'&&['#fixture-bubble','#fixture-composer'].every(function(s){return getComputedStyle(document.querySelector(s)).boxShadow===c;}));})()`, "true")
+				}
+				browser.evaluate(`document.documentElement.setAttribute('data-thread-width','focused'); 'ok'`)
+				browser.waitFor(theme.ID+" compact composer has no shadow", `getComputedStyle(document.querySelector('#fixture-composer')).boxShadow`, "none")
+				browser.evaluate(`document.documentElement.setAttribute('data-thread-width','full'); 'ok'`)
+			}
+		}
 	})
 }

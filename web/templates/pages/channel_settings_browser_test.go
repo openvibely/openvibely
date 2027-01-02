@@ -18,8 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) string {
+func channelSettingsFragment(t *testing.T, view ChannelsSettingsView) templ.Component {
 	t.Helper()
+	loader, err := conversationLoader()
+	require.NoError(t, err)
+	return templ.Join(templ.Raw(loader), SettingsContent(view))
+}
+
+func channelFixtureData() ([]models.Project, ChannelsSettingsView, channel.Snapshot) {
 	projects := []models.Project{models.AllProjectsOption(), {ID: "first", Name: "Studio"}, {ID: "second", Name: "Remote"}}
 	view := defaultChannelsSettingsView("first")
 	view.ManagedBots, view.NativeAvailable, view.ManageInbound = true, true, true
@@ -42,6 +48,12 @@ func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) strin
 		mail.Accounts = append(mail.Accounts, channel.AccountPolicy{ID: id, Name: id + "@example.org", Values: values(id)})
 	}
 	mail.Index()
+	return projects, view, mail
+}
+
+func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) string {
+	t.Helper()
+	projects, view, mail := channelFixtureData()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -111,8 +123,18 @@ func setPermissionsViewport(b *composerFocusCDP, width int) {
 	b.evaluateAwait(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve('resized'))))`)
 }
 
-func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
-	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
+func TestBrowserComponent_ChannelPermissionsBulkLayout(t *testing.T) {
+	projects, _, mail := channelFixtureData()
+	server := fragmentFixture(t, templ.Join(templ.Raw(`<main class="h-full overflow-auto p-4">`), ChannelPermissionsContent(projects, "first"), templ.Raw(`</main>`)), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/channels/permissions" || r.URL.Query().Get("project_id") != "first" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]channel.Snapshot{mail})
+	}))
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "bulk-layout", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
 		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(3)').click(); 'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
@@ -129,27 +151,45 @@ func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
 						issues.push([el.ariaLabel||el.textContent,r.left,r.top,r.width,r.height]);
 				}
 				q('.cp-check').click();
-				return issues.length?JSON.stringify([bounds,issues]):'ok';
+                const row=()=>q('.cp-check[aria-label$="(one)"]');
+                row().scrollIntoView({block:'center',behavior:'instant'});
+                const r=row().getBoundingClientRect();
+                if(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)!==row())return 'covered account';
+                row().click();
+                if(!row().checked||q('.cp-check[aria-label$="(two)"]').checked||bulk.hidden)return 'incorrect selection';
+                row().click();
+                return issues.length?JSON.stringify([bounds,issues]):'ok';
 			})()`), "width %d", width)
 		}
 	})
 }
 
-func TestBrowserFunctional_ChannelConnectionLayout(t *testing.T) {
-	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels?project_id=first", "connection-layout", func(b *composerFocusCDP) {
+func TestBrowserComponent_ChannelConnectionLayout(t *testing.T) {
+	_, view, _ := channelFixtureData()
+	server := fragmentFixture(t, templ.Join(templ.Raw(`<main id="main-content" class="h-full overflow-auto p-4">`), channelSettingsFragment(t, view), templ.Raw(`</main>`)), http.NotFoundHandler())
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "connection-layout", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('[data-channel-type="outbound-targets"],#outbound_targets_modal').length)`))
 		for _, width := range []int{1280, 768, 375, 320} {
 			setChannelSettingsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{
 				const container=document.querySelector('#channels-container'),issues=[];
-				for(const card of container.querySelectorAll('[data-channel-type=slack]')) {
+				const cards=container.querySelectorAll('[data-channel-type=slack]');
+                if(cards.length!==2)return 'expected both Slack cards';
+                for(const card of cards) {
 					if(card.getBoundingClientRect().right>container.getBoundingClientRect().right+1||card.scrollWidth>card.clientWidth+1) issues.push([card.dataset.modal,card.clientWidth,card.scrollWidth,container.clientWidth]);
 					card.click();
 					const d=document.querySelector('dialog[open]'),f=d.querySelector('form'),box=d.querySelector('.modal-box');
 					if(d.id!==card.dataset.modal||d.id!=='account-'+f.elements.connection.value)return 'wrong account';
 					if(box.scrollWidth>box.clientWidth+1)issues.push(['modal',box.clientWidth,box.scrollWidth]);
-					d.close();
+					for(const operation of ['save','disconnect']){
+                      const el=f.querySelector('[name=operation][value='+operation+']');
+                      el.scrollIntoView({block:'center',behavior:'instant'});
+                      const r=el.getBoundingClientRect();
+                      if(!el.textContent.trim()||el.disabled||!el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))issues.push(operation);
+                    }
+                    d.close();
 				}
 				return issues.length?JSON.stringify(issues):'ok';
 			})()`), "width %d", width)

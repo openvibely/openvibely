@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/themes"
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
@@ -137,8 +138,6 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.reload()
 		b.waitFor("OpenAI meter on startup without AbortSignal.timeout", `String(typeof AbortSignal.timeout==='undefined' && !!document.querySelector('#rail-accounts .rail-account[data-key="personal"] svg'))`, "true")
 		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
-		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["anthropic",2],["personal",1],["work",2]]`)
-		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
 		b.waitFor("standard footer spacing", `String(Math.round(document.querySelector('#sidebar-user-menu-trigger').getBoundingClientRect().top-document.querySelector('.rail-account:last-child').getBoundingClientRect().bottom))`, "2")
 		b.click(`[data-key="personal"]`)
 		b.waitFor("provider reset", `String(document.querySelector('#rail-account-popup button[data-action="reset-grant"]')!==null)`, "true")
@@ -208,24 +207,6 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.waitFor("exclusive popup", `String(!document.getElementById('rail-account-popup').matches(':popover-open'))`, "true")
 		b.clickMenuBackdrop(`[data-key="personal"]`)
 		b.waitFor("outside dismiss", `String(document.getElementById('rail-overflow').hidden && document.getElementById('rail-account-popup').hidden)`, "true")
-		// Exercise real theme application and every surface/layout combination. The
-		// popup must use the shared menu surface and both ring colors must resolve.
-		for _, theme := range themes.Catalog() {
-			encoded, _ := json.Marshal(theme.ID)
-			b.evaluate(`openVibelyThemes.apply(` + string(encoded) + `); 'theme'`)
-			b.waitFor("theme-aware meters "+theme.ID, `(()=>{
-    const ring=document.querySelector('.rail-account circle'), popup=document.getElementById('rail-account-popup');
-    const probe=document.createElement('div');probe.className='ov-menu';document.body.append(probe);
-    for(const surface of ['default','layered'])for(const layout of ['floating','unified']){
-     document.documentElement.dataset.surfaceStyle=surface;document.documentElement.dataset.layout=layout;
-     if(getComputedStyle(popup).backgroundColor!==getComputedStyle(probe).backgroundColor){probe.remove();return 'surface mismatch'}
-     const stroke=getComputedStyle(ring).stroke;
-     if(!stroke||stroke==='none'||stroke.includes('NaN')){probe.remove();return 'unresolved stroke'}
-     if(getComputedStyle(ring).strokeWidth!=='1.67px'){probe.remove();return 'stroke weight'}
-    }
-    probe.remove();return 'ok';
-   })()`, "ok")
-		}
 		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); document.querySelector('[data-key="personal"]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'})); 'hover'`)
 		b.waitFor("hover does not open popup", `String(!document.getElementById('rail-account-popup').matches(':popover-open'))`, "true")
 		b.evaluate(`document.querySelector('[data-key="personal"]').focus(); 'ready'`)
@@ -341,5 +322,80 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageChanged')); 'denied refresh'`)
 		b.waitFor("permissions hide accounts", `String(document.querySelectorAll('.rail-account').length)`, "0")
 
+	})
+}
+
+func TestBrowserComponent_AccountUsageMeterThemes(t *testing.T) {
+	server := displayFixture(t, layout.AccountUsageRail(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/analytics/usage" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("projection") == "accounts" {
+			w.Write([]byte(`{"accounts":[{"key":"anthropic","provider":"anthropic","identity":"Work"},{"key":"work","provider":"openai","identity":"Work"},{"key":"personal","provider":"openai","identity":"Personal"}]}`))
+			return
+		}
+		snapshots := map[string]any{}
+		for _, key := range []string{"work", "personal", "anthropic"} {
+			limits := []map[string]any{{"limit_key": "seven_day", "window_minutes": 10080, "used_percent": 85}}
+			if key != "personal" {
+				limits = append(limits, map[string]any{"limit_key": "five_hour", "window_minutes": 300, "used_percent": 0})
+			}
+			snapshots[key] = map[string]any{"account_limits": []map[string]any{{"limits": limits}}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"snapshots": snapshots})
+	}))
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "meter-themes", func(b *composerFocusCDP) {
+		b.evaluate(`openVibelyDisplay.set('meters','logos');'rings'`)
+		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["anthropic",2],["personal",1],["work",2]]`)
+		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
+		// Exercise real theme application and every surface/layout combination. The
+		// popup must use the shared menu surface and both ring colors must resolve.
+		for _, theme := range themes.Catalog() {
+			encoded, _ := json.Marshal(theme.ID)
+			b.evaluate(`openVibelyThemes.apply(` + string(encoded) + `); 'theme'`)
+			b.waitFor("theme-aware meters "+theme.ID, `(()=>{
+    const ring=document.querySelector('.rail-account circle'), popup=document.getElementById('rail-account-popup');
+    const probe=document.createElement('div');probe.className='ov-menu';document.body.append(probe);
+    for(const surface of ['default','layered'])for(const layout of ['floating','unified']){
+     document.documentElement.dataset.surfaceStyle=surface;document.documentElement.dataset.layout=layout;
+     if(getComputedStyle(popup).backgroundColor!==getComputedStyle(probe).backgroundColor){probe.remove();return 'surface mismatch'}
+     const stroke=getComputedStyle(ring).stroke;
+     if(!stroke||stroke==='none'||stroke.includes('NaN')){probe.remove();return 'unresolved stroke'}
+     if(getComputedStyle(ring).strokeWidth!=='1.67px'){probe.remove();return 'stroke weight'}
+    }
+    probe.remove();return 'ok';
+   })()`, "ok")
+		}
+		b.evaluate(`openVibelyDisplay.set('meters','bars');'bars'`)
+		for _, theme := range themes.Catalog() {
+			b.evaluate(`openVibelyThemes.apply('` + theme.ID + `'); 'theme'`)
+			// SVG paint uses separate fill opacity for WebKit compatibility.
+			// Composite both properties, as the browser does when drawing the meter.
+			b.waitFor("theme remaining allowance prominence: "+theme.ID, `(()=>{
+                const light=document.documentElement.dataset.theme==='light';
+                const svg=document.querySelector('.rail-account svg');
+                const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+                function brightness(token){
+                    const rect=document.createElementNS(svg.namespaceURI,'rect');
+                    rect.setAttribute('fill','var('+token+')');
+                    svg.append(rect);
+                    const style=getComputedStyle(rect),color=style.fill,opacity=Number(style.fillOpacity);
+                    rect.remove();
+                    ctx.globalAlpha=1;
+                    ctx.fillStyle=light?'white':'black';
+                    ctx.fillRect(0,0,1,1);
+                    ctx.globalAlpha=opacity;
+                    ctx.fillStyle=color;
+                    ctx.fillRect(0,0,1,1);
+                    const p=ctx.getImageData(0,0,1,1).data;
+                    return p[0]+p[1]+p[2];
+                }
+                const left=brightness('--ov-usage-remaining'),used=brightness('--ov-usage-used');
+                return String(light?left<used:left>used);
+            })()`, "true")
+		}
 	})
 }

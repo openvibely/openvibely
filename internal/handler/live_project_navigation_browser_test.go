@@ -587,26 +587,21 @@ func TestBrowserFunctional_LiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    checkIcons('queued');
    if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
    checkFocus('snapshot');
-   await fetch('/test/worker?title=Renamed',{method:'POST'});
-   await waitFor('Renamed');
-   if(!details().open) throw Error('worker rename collapsed the list');
-   checkFocus('rename');
-   await fetch('/test/worker',{method:'POST'});
-   await waitFor('1 running · 1 blocked');
+   async function updateWorker(query,text,open,focus='summary') {
+     await fetch('/test/worker'+query,{method:'POST'});
+     await waitFor(text);
+     if(details().open!==open) throw Error(text+' changed list expansion');
+     checkFocus(text,focus);
+   }
+   await updateWorker('?title=Renamed','Renamed',true);
+   await updateWorker('','1 running · 1 blocked',true);
    checkIcons('running');
-   if(!details().open) throw Error('worker start collapsed the list');
-   checkFocus('start');
    details().querySelector('summary').click();
-   await fetch('/test/worker?title=Changed',{method:'POST'});
-   await waitFor('Changed');
-   if(details().open) throw Error('worker update reopened a closed list');
-   checkFocus('closed list');
+   await updateWorker('?title=Changed','Changed',false);
    details().querySelector('summary').click();
    details().querySelector('a').focus();
    checkFocus('before link update','a');
-   await fetch('/test/worker?title=Final',{method:'POST'});
-   await waitFor('Final');
-   checkFocus('worker link update','a');
+   await updateWorker('?title=Final','Final',true,'a');
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();</script>`
@@ -835,7 +830,7 @@ func TestBrowserFunctional_LiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
   const enabled=%t, author=%q, source=%q;
   const label=bubble.querySelector('.chat-message-author');
   if(enabled){
-   if(label?.textContent!==author || !label.offsetHeight || getComputedStyle(label).opacity!=='0.75') throw Error('incorrect author or styling: '+bubble.outerHTML);
+   if(label?.textContent!==author || !label.offsetHeight || !label.checkVisibility({opacityProperty:true,visibilityProperty:true})) throw Error('incorrect author or styling: '+bubble.outerHTML);
   }else if(label || bubble.textContent!==(source==='web' ? '' : source)+'Teammate message') throw Error('unexpected user label: '+bubble.outerHTML);
   const html=await (await fetch(location.href)).text();
   const saved=new DOMParser().parseFromString(html,'text/html').getElementById(id)?.querySelector('.chat-bubble-user-msg');
