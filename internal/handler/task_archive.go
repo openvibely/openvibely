@@ -232,7 +232,7 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 			triggers := map[string]map[string]string{}
 			// The live subscription already receives each committed change.
 			if !live || h.broadcaster == nil {
-				triggers["taskUpdated"] = map[string]string{"target": "body"}
+				triggers["taskUpdated"] = map[string]string{"target": "body", "project_id": project}
 			}
 			if failed+cleanupFailed > 0 {
 				message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)

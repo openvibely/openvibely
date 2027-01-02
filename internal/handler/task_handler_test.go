@@ -1500,13 +1500,13 @@ func TestHandler_SwarmChildDetailLoadsOnlySameProjectParentSummary(t *testing.T)
 
 	response := htmxGet(e, "/tasks/"+child.ID+"?project_id="+project.ID)
 	assertCode(t, response, http.StatusOK)
-	assertContains(t, response, ">Release Planning</span>")
+	assertContains(t, response, ">Release Planning</ov-task-title>")
 	assertContains(t, response, "Swarm parent · Queued")
 
 	crossResponse := htmxGet(e, "/tasks/"+crossChild.ID+"?project_id="+project.ID)
 	assertCode(t, crossResponse, http.StatusOK)
 	require.NotContains(t, crossResponse.Body.String(), "Foreign Secret Title")
-	assertContains(t, crossResponse, ">"+foreignParent.ID+"</span>")
+	assertContains(t, crossResponse, ">"+foreignParent.ID+"</ov-task-title>")
 }
 
 func TestHandler_SwarmWorkflowInitialWorkerCapacity(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -279,6 +280,58 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 		return ErrUnsupported
 	}
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
+}
+
+// Steering policy and runtime settings belong to the executing server.
+type steeringReplySetter interface {
+	SetSteeringReplies(func(channel.Origin) (bool, bool))
+}
+
+func (s *TaskStore) SetSteeringReplies(f func(channel.Origin) (bool, bool)) {
+	if local, ok := s.local.(steeringReplySetter); ok {
+		local.SetSteeringReplies(f)
+	}
+}
+
+func (s *ThreadInputStore) SetSteeringReplies(f func(channel.Origin) (bool, bool)) {
+	if local, ok := s.local.(steeringReplySetter); ok {
+		local.SetSteeringReplies(f)
+	}
+}
+
+func (s *ThreadInputStore) CheckSteeringAccess(ctx context.Context, executionID string) error {
+	local, ok := s.local.(interface {
+		CheckSteeringAccess(context.Context, string) error
+	})
+	if _, remote := remoteid.ServerOf(executionID); remote || !ok {
+		return persistence.ErrProjectDenied
+	}
+
+	return local.CheckSteeringAccess(ctx, executionID)
+}
+
+func (s *ThreadInputStore) CheckQueuedSteeringAccess(ctx context.Context, executionID, inputID string) error {
+	local, ok := s.local.(interface {
+		CheckQueuedSteeringAccess(context.Context, string, string) error
+	})
+	if _, remote := remoteid.ServerOf(executionID); remote || !ok {
+		return persistence.ErrProjectDenied
+	}
+	if _, remote := remoteid.ServerOf(inputID); remote {
+		return persistence.ErrProjectDenied
+	}
+	return local.CheckQueuedSteeringAccess(ctx, executionID, inputID)
+}
+
+func (s *ThreadInputStore) CheckSteeringParticipants(ctx context.Context, executionID string) error {
+	local, ok := s.local.(interface {
+		CheckSteeringParticipants(context.Context, string) error
+	})
+	if _, remote := remoteid.ServerOf(executionID); remote || !ok {
+		return persistence.ErrProjectDenied
+	}
+
+	return local.CheckSteeringParticipants(ctx, executionID)
 }
 
 // Remote sends use the peer task action. Only the executing server can

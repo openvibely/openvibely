@@ -281,7 +281,7 @@ func TestPeerTaskTools(t *testing.T) {
 		require.Equal(t, "Edited by automation", updated.Title)
 	})
 	running := createTask(t, owner, peer.ID, "Running remote", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &model.ID })
-	createExec(t, owner, running.ID, model.ID, func(x *models.Execution) { x.Status = models.ExecRunning; x.IsFollowup = true })
+	createOwnerExecution(t, owner, running.ID, model.ID, func(x *models.Execution) { x.Status = models.ExecRunning; x.IsFollowup = true })
 	runningID := remoteid.ID(sid, running.ID)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+runningID+"/thread", url.Values{"message": {"Review " + back}, "agent_id": {remoteid.ID(sid, model.ID)}}).WithContext(ctx))
